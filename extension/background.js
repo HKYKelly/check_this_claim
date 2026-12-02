@@ -21,6 +21,11 @@ async function autoEnabled() {
   return autoEnabled === true && await chrome.permissions.contains({ origins: webOrigins });
 }
 
+async function shareContextEnabled() {
+  const { shareContext } = await chrome.storage.local.get('shareContext');
+  return shareContext !== false;
+}
+
 let updating = Promise.resolve();
 function syncWatcher() {
   updating = updating.catch(() => {}).then(async () => {
@@ -62,21 +67,52 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 });
 
 async function panelConfig(tab) {
-  const [html, css, { level }, theme] = await Promise.all([
-    readAsset('panel.html'), readAsset('style.css'), chrome.storage.local.get('level'), pageTheme(tab),
+  const [html, css, { level }, shareContext, theme] = await Promise.all([
+    readAsset('panel.html'), readAsset('style.css'), chrome.storage.local.get('level'),
+    shareContextEnabled(), pageTheme(tab),
   ]);
-  return { html, css, theme, level };
+  return { html, css, theme, level, shareContext };
+}
+
+function readSelectionContext() {
+  const sel = document.getSelection();
+  if (!sel || !sel.rangeCount) return null;
+  const range = sel.getRangeAt(0);
+  let node = range.commonAncestorContainer;
+  if (node && node.nodeType !== 1) node = node.parentElement;
+  const block = node?.closest?.('article, main, section, p, li, blockquote, div') || node;
+  const raw = (block?.innerText || block?.textContent || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return null;
+  const selected = sel.toString().replace(/\s+/g, ' ').trim();
+  if (!selected || raw.length <= 1200) return raw.slice(0, 1200);
+  const idx = raw.indexOf(selected);
+  if (idx < 0) return raw.slice(0, 1200);
+  const start = Math.max(0, idx - 450);
+  const end = Math.min(raw.length, idx + selected.length + 450);
+  return raw.slice(start, end);
 }
 
 async function checkSelection(info, tab) {
   if (info.menuItemId !== menuId || tab?.id == null) return;
   const tabId = tab.id;
   try {
-    const [frames, config] = await Promise.all([
-      chrome.scripting.executeScript({ target: { tabId }, files: ['result.js'] }), panelConfig(tab),
+    const [frames, config, snippetFrames] = await Promise.all([
+      chrome.scripting.executeScript({ target: { tabId }, files: ['result.js'] }),
+      panelConfig(tab),
+      chrome.scripting.executeScript({
+        target: info.frameId != null ? { tabId, frameIds: [info.frameId] } : { tabId },
+        func: readSelectionContext,
+      }).catch(() => []),
     ]);
+    let context = null;
+    if (config.shareContext) {
+      const pageUrl = /^https?:\/\//i.test(tab.url || '') ? tab.url : null;
+      const pageTitle = typeof tab.title === 'string' && tab.title.trim() ? tab.title.trim().slice(0, 300) : null;
+      const surroundingText = snippetFrames?.[0]?.result || null;
+      if (pageUrl || pageTitle || surroundingText) context = { pageUrl, pageTitle, surroundingText };
+    }
     await chrome.tabs.sendMessage(tabId, {
-      type: 'open-panel', claim: (info.selectionText || '').trim(), ...config,
+      type: 'open-panel', claim: (info.selectionText || '').trim(), context, ...config,
     }, { documentId: frames[0].documentId });
     await chrome.action.setBadgeText({ tabId, text: '' });
     await chrome.action.setTitle({ tabId, title: chrome.runtime.getManifest().name });
@@ -114,8 +150,18 @@ async function* events(response) {
 }
 
 function serverError(message) {
-  return new Error(typeof message === 'string' && /[\u3400-\u9fff]/.test(message) && !/[a-z]/i.test(message)
+  return new Error(typeof message === 'string' && /[\u3400-\u9fff]/.test(message) && message.length <= 240
     ? message : '后台未能完成核查，请稍后重试。');
+}
+
+function sanitizeOutgoingContext(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const pageUrl = typeof raw.pageUrl === 'string' && /^https?:\/\//i.test(raw.pageUrl) ? raw.pageUrl.slice(0, 2048) : null;
+  const pageTitle = typeof raw.pageTitle === 'string' && raw.pageTitle.trim() ? raw.pageTitle.trim().slice(0, 300) : null;
+  const surroundingText = typeof raw.surroundingText === 'string' && raw.surroundingText.trim()
+    ? raw.surroundingText.trim().slice(0, 1500) : null;
+  if (!pageUrl && !pageTitle && !surroundingText) return null;
+  return { pageUrl, pageTitle, surroundingText };
 }
 
 chrome.runtime.onConnect.addListener(port => {
@@ -132,12 +178,13 @@ chrome.runtime.onConnect.addListener(port => {
       const { claim, level } = message;
       if (typeof claim !== 'string' || !claim.trim() || claim.length > 4000 ||
           !['light', 'mild', 'heavy'].includes(level)) throw Error('核查参数无效，请重新选择原文。');
+      const context = await shareContextEnabled() ? sanitizeOutgoingContext(message.context) : null;
       await chrome.storage.local.set({ level });
       const response = await fetch('http://127.0.0.1:8765/api/check', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: streamType },
-        body: JSON.stringify({ claim, level }), signal: controller.signal,
+        body: JSON.stringify({ claim, level, context }), signal: controller.signal,
       });
-      if (!response.ok) throw serverError((await response.json()).error);
+      if (!response.ok) throw serverError((await response.json().catch(() => ({}))).error);
       if (!response.headers.get('Content-Type')?.includes(streamType)) throw Error('后台版本过旧，请重启本地后台。');
       for await (const event of events(response)) {
         if (event.type === 'error') throw serverError(event.error);

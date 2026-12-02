@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { once } from 'node:events';
 import { createServer } from '../backend/server.mjs';
+import { PipelineError } from '../backend/pipeline.mjs';
 
 function request(port, path, options = {}) {
   const req = http.request({ host: '127.0.0.1', port, path, method: options.method,
@@ -30,12 +31,15 @@ async function collect(res) {
   return s;
 }
 
-test('monitor follows concurrent real HTTP checks, recovers history, and isolates origin access', { timeout: 8000 }, async t => {
+test('monitor follows concurrent real HTTP checks, recovers history, forwards context, and isolates origin access', { timeout: 8000 }, async t => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
-  const server = createServer(async (claim, signal, { onTrace }) => {
+  const seenContexts = [];
+  const server = createServer(async (claim, signal, { context, onTrace }) => {
+    seenContexts.push({ claim, context });
     onTrace('search', 'input', { claim });
     if (claim === '失败') throw Error();
+    if (claim === '校验错误') throw new PipelineError('引用核对失败');
     if (claim === '取消') await once(signal, 'abort');
     if (claim === '等待') await gate;
     onTrace('search', 'output', { sources: [], queries: [] });
@@ -45,30 +49,40 @@ test('monitor follows concurrent real HTTP checks, recovers history, and isolate
   await once(server, 'listening');
   const port = server.address().port;
   t.after(() => { release(); server.closeAllConnections(); server.close(); });
-  const post = (claim, streaming = false) => request(port, '/api/check', { method: 'POST',
+  const post = (claim, streaming = false, context = null) => request(port, '/api/check', { method: 'POST',
     headers: { 'content-type': 'application/json', accept: streaming ? 'application/x-ndjson' : 'application/json' },
-    body: JSON.stringify({ claim }) });
+    body: JSON.stringify({ claim, context }) });
   const feed = await request(port, '/monitor/events');
   const updates = messages(feed);
   assert.deepEqual((await updates.next()).value, []);
-  const pending = post('等待');
+  const pending = post('等待', false, {
+    pageUrl: 'https://example.com/news#sec',
+    pageTitle: '新闻标题',
+    surroundingText: '上下文内容',
+  });
   let live = (await updates.next()).value.run;
   assert.equal(live.status, 'running');
   assert.equal(live.claim, '等待');
+  assert.equal(live.context.pageUrl, 'https://example.com/news');
   const failed = await post('失败');
   assert.equal(failed.statusCode, 502); await collect(failed);
+  const pipelineFailed = await post('校验错误');
+  assert.equal(pipelineFailed.statusCode, 502);
+  assert.match(JSON.parse(await collect(pipelineFailed)).error, /引用核对失败/);
   const cancelled = await post('取消', true);
   cancelled.destroy();
   release();
   assert.equal(JSON.parse(await collect(await pending)).verdict, 'insufficient_evidence');
+  assert.equal(seenContexts[0].context.pageTitle, '新闻标题');
   const finished = new Map();
-  while (finished.size !== 3) {
+  while (finished.size !== 4) {
     const { run } = (await updates.next()).value;
     if (run.ended) finished.set(run.claim, run);
   }
   assert.equal(finished.get('等待').id, live.id);
-  assert.deepEqual(finished.get('等待').events.map(e => e.stage), ['input','search','search','return']);
+  assert.deepEqual(finished.get('等待').events.map(e => e.stage), ['input', 'search', 'search', 'return']);
   assert.equal(finished.get('失败').status, 'failed');
+  assert.equal(finished.get('校验错误').status, 'failed');
   assert.equal(finished.get('取消').status, 'cancelled');
   feed.destroy();
   const reconnect = await request(port, '/monitor/events');

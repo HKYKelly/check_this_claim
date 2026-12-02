@@ -1,6 +1,8 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>核查这条说法</title><link rel="stylesheet" href="style.css"></head>
 <body class="popup"><h1>核查这条说法</h1><p>选中网页上的一句话，右键选择<strong>核查这条说法</strong>，在网页右上角的浮窗中选择核查强度。</p>
+<label><input type="checkbox" id="share-context"> 核查时附带当前网页语境</label>
+<p class="setting-hint">开启后会发送网页标题、前后段落和网址，用于消解“该机构/去年”等指代，并在检索时自动排除当前页面以防循环自证。</p>
 <label><input type="checkbox" id="automatic" disabled> 选中文字两秒后自动核查</label>
-<p>开启后，在普通网页选中文字并保留两秒，就会按上次的强度提交至本地后台，由模型联网核查并使用账户额度。松开鼠标后开始计时，输入框中的文字会跳过。</p>
+<p class="setting-hint">开启后，在普通网页选中文字并保留两秒，就会按上次的强度提交至本地后台。松开鼠标后开始计时，输入框中的文字会跳过。</p>
 <p id="auto-status" role="status"></p><p id="restricted" hidden>浏览器限制了此页的扩展访问。请在普通网页重试；如需核查本地文件，请在扩展详情中允许访问文件网址。</p><script src="theme.js"></script><script src="help.js"></script></body></html>

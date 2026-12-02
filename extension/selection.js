@@ -5,6 +5,33 @@
   let pending, timer, dragging = false, armed = false;
   const editable = el => el?.isContentEditable || el?.closest?.('input, textarea, [role="textbox"]');
   const insidePanel = el => el && el === globalThis.claimCheckPanel;
+
+  function captureContext(range, selectedText) {
+    try {
+      let node = range.commonAncestorContainer || range.startContainer;
+      if (node && node.nodeType !== 1) node = node.parentElement;
+      const block = node?.closest?.('article, main, section, p, li, blockquote, div') || node;
+      const raw = (block?.innerText || block?.textContent || '').replace(/\s+/g, ' ').trim();
+      let surroundingText = null;
+      if (raw) {
+        if (raw.length <= 1200) surroundingText = raw;
+        else {
+          const idx = raw.indexOf(selectedText);
+          surroundingText = idx < 0
+            ? raw.slice(0, 1200)
+            : raw.slice(Math.max(0, idx - 450), Math.min(raw.length, idx + selectedText.length + 450));
+        }
+      }
+      const rawUrl = typeof location !== 'undefined' ? location.href : '';
+      const pageUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : null;
+      const pageTitle = typeof document.title === 'string' && document.title.trim() ? document.title.trim().slice(0, 300) : null;
+      if (!pageUrl && !pageTitle && !surroundingText) return null;
+      return { pageUrl, pageTitle, surroundingText };
+    } catch {
+      return null;
+    }
+  }
+
   function selection() {
     if (!armed || dragging || document.hidden || !document.hasFocus() ||
         editable(document.activeElement) || insidePanel(document.activeElement)) return;
@@ -18,7 +45,7 @@
     const text = sel.toString().trim();
     if (text && text.length <= 4000) return {
       text, start: range.startContainer, end: range.endContainer,
-      from: range.startOffset, to: range.endOffset,
+      from: range.startOffset, to: range.endOffset, range,
     };
   }
 
@@ -46,8 +73,9 @@
         // Preparing the UI makes no model request. Check the range again after this async step.
         const config = await chrome.runtime.sendMessage({ type: 'prepare-auto' });
         if (!config?.html || pending !== current || !same(current, selection())) return;
+        const context = config.shareContext !== false ? captureContext(current.range, current.text) : null;
         disarm();
-        globalThis.openClaimPanel({ ...config, claim: current.text, autoStart: true });
+        globalThis.openClaimPanel({ ...config, claim: current.text, context, autoStart: true });
       } catch { disarm(); }
     }, 2000);
   }

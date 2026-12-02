@@ -26,16 +26,16 @@ export function createMonitor(historyLimit = 20) {
     }
   }
 
-  function begin(claim, level, model) {
+  function begin(claim, level, model, context = null) {
     const now = Date.now();
-    const run = { id: randomUUID(), claim, level, model, started: now, ended: null, status: 'running', events: [] };
+    const run = { id: randomUUID(), claim, level, model, context, started: now, ended: null, status: 'running', events: [] };
     runs.set(run.id, run);
     function record(stage, kind, data) {
       if (run.ended !== null) return;
       run.events.push({ stage, kind, at: Date.now(), data });
       publish(run);
     }
-    record('input', 'output', { claim, level });
+    record('input', 'output', { claim, level, context });
     function finish(status, data) {
       if (run.ended !== null) return;
       run.status = status;

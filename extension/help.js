@@ -1,12 +1,20 @@
 const automatic = document.getElementById('automatic');
+const shareContext = document.getElementById('share-context');
 const notice = document.getElementById('auto-status');
 const access = { origins: ['http://*/*', 'https://*/*'] };
 
-async function showAutoSetting() {
-  const { autoEnabled } = await chrome.storage.local.get('autoEnabled');
+async function showSettings() {
+  const { autoEnabled, shareContext: savedShare } = await chrome.storage.local.get(['autoEnabled', 'shareContext']);
   automatic.checked = autoEnabled === true && await chrome.permissions.contains(access);
   automatic.disabled = false;
+  shareContext.checked = savedShare !== false;
 }
+
+shareContext.addEventListener('change', async () => {
+  const enabled = shareContext.checked;
+  await chrome.storage.local.set({ shareContext: enabled });
+  notice.textContent = enabled ? '已开启网页语境辅助与防自证过滤。' : '已关闭网页语境，仅发送所选文字。';
+});
 
 automatic.addEventListener('change', async () => {
   const enabled = automatic.checked;
@@ -23,10 +31,10 @@ automatic.addEventListener('change', async () => {
   } catch {
     notice.textContent = '未能更新设置，请重试。';
   } finally {
-    await showAutoSetting();
+    await showSettings();
   }
 });
-showAutoSetting();
+showSettings();
 
 (async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

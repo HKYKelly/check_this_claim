@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "核查这条说法",
+  "version": "0.5.0",
+  "description": "核查网页上选中的说法，查看中文结论、理由和证据来源。",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "核查这条说法",
+    "default_popup": "help.html"
+  },
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ]
+}

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>数据流观测台 · 核查这条说法</title>
+  <link rel="stylesheet" href="/monitor/style.css"><script type="module" src="/monitor/app.js"></script>
+</head>
+<body>
+<header class="mast"><div class="wrap mast-inner"><div class="brand"><i class="brand-mark" aria-hidden="true"><b></b><b></b><b></b></i>核查这条说法<span class="division">/</span><span class="mast-sub">后台监控</span></div><span id="connection" role="status">正在连接</span></div></header>
+<main class="wrap">
+<section class="intro"><div><h1>数据流观测台</h1><p>追踪一段选中文字，从进入后台到返回核查结论的全过程。</p></div><label class="picker">观测请求<select id="requests"><option value="">实时跟随最新请求</option></select></label></section>
+<section class="board" aria-labelledby="flow-title">
+  <div class="board-head"><div><h2 id="flow-title">请求链路</h2><span id="run-id">等待接入</span></div><div class="flow-actions"><button id="replay" type="button" disabled>回放链路</button><span id="run-status">待命</span></div></div>
+  <p id="current-claim" hidden></p>
+  <div class="flow-scroll"><div id="flow" class="flow" aria-label="点击阶段查看数据"></div></div>
+  <div class="board-foot"><div><span>模型</span><strong id="model">—</strong></div><div><span>核查强度</span><strong id="level">—</strong></div><div><span>有效来源</span><strong id="count">—</strong></div><div><span>请求耗时</span><strong id="duration">—</strong></div></div>
+</section>
+<div class="lower">
+<section class="card inspect"><header><div><span class="section-icon" aria-hidden="true">⌘</span><h2>阶段数据</h2></div><span id="inspected"></span></header>
+  <div class="switch"><button id="input-tab" type="button">输入</button><button id="output-tab" type="button">输出</button></div>
+  <div id="payload"></div>
+</section>
+<section class="card"><header><div><span class="section-icon" aria-hidden="true">◷</span><h2>事件时间线</h2></div><span id="event-count">0 条</span></header><ol id="timeline"></ol></section>
+</div>
+</main></body></html>

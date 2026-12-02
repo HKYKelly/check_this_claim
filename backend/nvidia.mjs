@@ -8,7 +8,7 @@ export class RequestError extends Error {
 export async function loadKey() {
   const fromEnv = process.env.NVIDIA_API_KEY?.trim();
   if (fromEnv) return fromEnv;
-  const file = await readFile(new URL('../HKY-Agent-API-key-Nvidia.txt', import.meta.url), 'utf8').catch(() => '');
+  const file = await readFile(new URL('../Check-Agent-API-key-Nvidia.txt', import.meta.url), 'utf8').catch(() => '');
   const key = file.trim();
   if (!key || /\s/.test(key)) throw new RequestError(503, '请在本地配置英伟达推理密钥。');
   return key;

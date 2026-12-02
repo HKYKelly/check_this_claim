@@ -10,7 +10,7 @@
 node backend/server.mjs
 ```
 
-后台监听本机的 `127.0.0.1:8765`。在 `HKY-Agent-API-key-Nvidia.txt` 中放入一行英伟达 API Catalog 推理密钥，或设置 `NVIDIA_API_KEY`（优先）。每次核查开始时读取密钥，修改文件后直接重试即可。模型默认为 `nvidia/nemotron-3.5-super-vl-120b-a12b`；可用 `NVIDIA_MODEL` 指定支持相同结构化输出和推理设置的模型。
+后台监听本机的 `127.0.0.1:8765`。在 `Check-Agent-API-key-Nvidia.txt` 中放入一行英伟达 API Catalog 推理密钥，或设置 `NVIDIA_API_KEY`（优先）。每次核查开始时读取密钥，修改文件后直接重试即可。模型默认为 `nvidia/nemotron-3.5-super-vl-120b-a12b`；可用 `NVIDIA_MODEL` 指定支持相同结构化输出和推理设置的模型。
 
 检索词规划、证据排序和判定使用[英伟达推理接口](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/apireference)。后台仅把模型生成的查询词、检索目标和结果条数发送给 [Exa 公共检索服务](https://exa.ai/mcp)，从返回的网页链接与摘录构建证据。检索服务免密钥且有独立限流。英伟达密钥仅发送给英伟达官方推理域名。
 

@@ -63,3 +63,49 @@ flowchart TD
 ## 后台数据流观测台
 
 启动同一个后台服务后，在本机浏览器打开 [数据流观测台](http://127.0.0.1:8765/monitor/)，即可查看从原文接入、主张拆解、联网检索、来源评估、证据判定到结果回传的六阶段全链路数据流与原始摘录。
+
+## 更新日志
+
+### 2026-12-03 · 事实核查严谨性全面升级（`feat/rigorous-fact-check`）
+
+本次更新围绕**证据链保真、检索召回质量、防自证与独立性核验、代码级判定门控、结果透明度**五大方向进行了全链路重构：
+
+#### 1. 核查流水线与方法论（`backend/pipeline.mjs`）
+- **保留原始证据，消除“二手转述失真”**：`rank_sources` 生成的中文标题与摘要仅用于展示，不再覆盖 `rawTitle`、`rawExcerpt` 与 `fullText`；`judge_claim` 直接基于原始摘录与正文窗口进行判定。
+- **贯通时间基准**：将当前核查基准日 `asOfDate` 同步传入 `triage_claim`、`plan_search`、`rank_sources` 与 `judge_claim`，结合来源发布日期判断时效性。
+- **移除 `^[^A-Za-z]+$` 禁用英文字母硬限制**：保留简体中文主体与裸 URL 拦截，同时允许原样保留化学式、药名/基因名、模型与产品型号、计量单位、机构缩写及原文引语，避免强行意译破坏事实精度；移除 JSON Schema `minLength` 提升不同模型兼容度。
+- **新增前置分流与原子主张拆解（`triage`）**：识别 `factual`、`opinion_or_prediction`、`needs_context`、`mixed_nonfactual` 四类输入，纯主观观点/未来预测或缺少上下文指代时直接说明并结束，不再盲目联网检索；复合说法自动拆解为多条原子主张（`C1`..`Ck`）分别核查。
+- **多跳溯源与独立性聚类（`rank`）**：扩展来源评估维度至 `sourceType`（一手记录 / 独立报道 / 利益相关方 / 转载社媒）、`stance`（支持 / 反驳 / 有保留 / 补充背景 / 无关）与 `originCluster`（同源通稿聚类）；中度/深度档支持最多 1 轮二跳补充检索与视角均衡筛选（`selectDiverseSources`），并做防御性去重与唯一编号重分配。
+- **细化 6 类判定结论**：拆分 `partially_true`（部分属实 / 语境缺失）与 `conflicting_evidence`（权威证据存在分歧），并新增 `non_factual`（非可核查事实）。
+- **新增代码级硬性门控（Post-Judge Guards）**：
+  - **原文引证逐句核验（`quoteMatchesSource`）**：逐条比对 `evidenceRefs.quote` 是否真实存在于对应来源的原始标题/摘录/正文中，若定性结论的引文均无法匹配则自动降级为 `insufficient_evidence`。
+  - **引用来源充分性门槛**：严格基于**实际被引用的来源**校验独立性——无保留的 `supported` / `contradicted` 须至少具备 1 份非利益相关方的 `high` 来源，或 2 个以上不同 `originCluster` 且含非利益相关方的独立来源，否则自动保守降级为 `insufficient_evidence`。
+  - **子主张一致性校准**：当原子主张出现“支持 + 不符”或“支持 + 证据不足/分歧”分化时，自动修正总结论，避免以偏概全。
+
+#### 2. 检索召回、去重与正文核验（`backend/search.mjs`）
+- **URL 规范化与域名多样性限流**：新增 `canonicalizeUrl` / `normalizeDomain`，自动剥离 `utm_*`、`fbclid`、`gclid`、`spm` 等追踪参数、统一尾斜杠并归并 `www.`/`m.`/`mobile.`/`amp.`；单主域名默认最多保留 2 条结果。
+- **解耦候选池与判定来源上限**：先拉取更宽的去重候选池（轻/中/深分别为 `6 / 12 / 18`）进入排序评估，再筛选高质量多元来源进入裁判（`3 / 6 / 10`）。
+- **防循环自证过滤**：支持通过 `excludeUrl` 识别并剔除正在浏览的当前网页自身，记录于 `excludedOriginUrls` 并在结果中透明提示。
+- **完整元数据解析与异常兜底**：修复 `parseExaText` 元数据解析并保留 `publishedDate`、`author`，避免空字段跨行误吞正文；`rpcResult` 对非 JSON 响应及异常 SSE 帧做安全捕获。
+- **部分检索失败透明上报**：`searchWeb` 返回 `totalQueries`、`succeededQueries`、`failedQueries`、`providersUsed`，不再静默吞掉单条查询失败。
+- **多搜索引擎扩展**：在默认 Exa 之外新增可选适配器，支持配置 `TAVILY_API_KEY`、`BRAVE_SEARCH_API_KEY` 与 `SEARXNG_URL`（保留子路径）互补召回。
+- **SSRF 安全正文抽取**：新增 `fetchSourceContents` 与 `extractHtmlArticle`，内置私有/回环/保留 IP（含 IPv4 映射 IPv6）、内网域名、DNS 解析及跳转重校验防护；提取网页正文首部 70% 与尾部 30% 并补全 HTML `<meta>` / JSON-LD 发布日期与作者。
+
+#### 3. 模型客户端与本地服务（`backend/nvidia.mjs`、`backend/server.mjs`、`backend/monitor.mjs`）
+- **低温度确定性采样**：默认设置 `temperature: 0.1`（可通过 `NVIDIA_TEMPERATURE` 覆盖），细化 `400`、`422` 及非法 JSON 输出报错。
+- **上下文透传与脱敏**：`/api/check` 接收并校验可选 `context`（`pageUrl`、`pageTitle`、`surroundingText`），请求体上限提升至 `64 KB`；外发模型仅保留 `pageDomain` 而剥离带参数完整 URL；区分 `PipelineError` 与网络异常，不再将校验失败误报为网络问题。
+- **服务端接入正文抓取**：启动入口自动装配 `fetchSourceContents`，观测台 `monitor.begin` 同步记录页面上下文。
+
+#### 4. 浏览器扩展与交互透明化（`extension/*`）
+- **页面语境采集与隐私开关**：右键核查（`background.js`）与自动选词（`selection.js`）均支持采集当前段落前后文、页面标题与网址；弹窗设置页（`help.html`、`help.js`）新增“核查时附带当前网页语境”开关（默认开启），并修复 `serverError` 拒绝含英文字母报错信息的限制。
+- **浮窗结果透明呈现**（`panel.html`、`result.js`、`style.css`）：
+  - 进度条升级为 4 阶段（拆解说法 / 检索资料 / 评估来源 / 形成结论），二跳补充检索时保持进度不倒退。
+  - 展示核查基准日、系统警示（防自证排除、检索降级、门槛降级、引文核对提示）、原子主张明细、逐条来源原文引句及核对状态、局限性说明。
+  - 将“已采信来源”与“已过滤/未采信来源”分层展示并分开计数，每条来源卡片展示主域名、发布日期、可靠性、来源类型、立场及可折叠原始摘录/正文。
+
+#### 5. 数据流观测台与测试（`backend/dashboard/*`、`tests/*`、`backend/pipeline.test.mjs`）
+- **观测台 6 阶段可视化**：链路图扩展为 `原文接入 → 主张拆解 → 联网检索 → 来源评估 → 证据判定 → 结果回传`，支持检视上下文、子主张、检索统计、原文引证与原始摘录。
+- **离线回归测试扩展至 22 项**：覆盖多跳溯源、正文抓取、SSRF 防护、URL 规范化、防自证、引文核验、引用充分性门槛、子主张分化校正、上下文透传及扩展/观测台 UI 渲染（新增 `tests/ui.test.mjs`）。
+
+### 2026-12-02 · 初始版本（`main`）
+- 完成浏览器划词核查扩展、本地 Node.js 后台（`127.0.0.1:8765`）、NVIDIA 推理接口接入、Exa 公共检索基础链路、自动选词计时与 5 阶段数据流观测台。

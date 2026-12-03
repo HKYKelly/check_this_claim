@@ -1,4 +1,4 @@
-importScripts('theme.js');
+importScripts('theme.js', 'context.js');
 
 const menuId = 'check-selection';
 const streamType = 'application/x-ndjson';
@@ -14,7 +14,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
 const autoScriptId = 'claim-selection';
 const webOrigins = ['http://*/*', 'https://*/*'];
-const watcherFiles = ['result.js', 'selection.js'];
+const watcherFiles = ['context.js', 'result.js', 'selection.js'];
 
 async function autoEnabled() {
   const { autoEnabled } = await chrome.storage.local.get('autoEnabled');
@@ -31,6 +31,8 @@ function syncWatcher() {
       await chrome.scripting.registerContentScripts([{
         id: autoScriptId, matches: webOrigins, js: watcherFiles, allFrames: true, runAt: 'document_idle',
       }]);
+    } else if (enabled && registered.js?.join() !== watcherFiles.join()) {
+      await chrome.scripting.updateContentScripts([{ id: autoScriptId, js: watcherFiles }]);
     } else if (!enabled) {
       await chrome.scripting.unregisterContentScripts({ ids: [autoScriptId] });
     }
@@ -72,11 +74,15 @@ async function checkSelection(info, tab) {
   if (info.menuItemId !== menuId || tab?.id == null) return;
   const tabId = tab.id;
   try {
-    const [frames, config] = await Promise.all([
+    const claim = (info.selectionText || '').trim();
+    const [frames, config, captured] = await Promise.all([
       chrome.scripting.executeScript({ target: { tabId }, files: ['result.js'] }), panelConfig(tab),
+      info.editable ? undefined : chrome.scripting.executeScript({
+        target: { tabId, frameIds: [info.frameId ?? 0] }, func: globalThis.readClaimContext, args: [claim],
+      }).catch(() => undefined),
     ]);
     await chrome.tabs.sendMessage(tabId, {
-      type: 'open-panel', claim: (info.selectionText || '').trim(), ...config,
+      type: 'open-panel', claim, context: captured?.[0]?.result, ...config,
     }, { documentId: frames[0].documentId });
     await chrome.action.setBadgeText({ tabId, text: '' });
     await chrome.action.setTitle({ tabId, title: chrome.runtime.getManifest().name });
@@ -135,7 +141,7 @@ chrome.runtime.onConnect.addListener(port => {
       await chrome.storage.local.set({ level });
       const response = await fetch('http://127.0.0.1:8765/api/check', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: streamType },
-        body: JSON.stringify({ claim, level }), signal: controller.signal,
+        body: JSON.stringify({ claim, level, context: message.context }), signal: controller.signal,
       });
       if (!response.ok) throw serverError((await response.json()).error);
       if (!response.headers.get('Content-Type')?.includes(streamType)) throw Error('后台版本过旧，请重启本地后台。');

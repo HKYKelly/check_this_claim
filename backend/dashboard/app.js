@@ -1,12 +1,13 @@
 const $ = id => document.getElementById(id);
 const stages = [
-  ['input', '原文接入', '⌁'], ['search', '联网检索', '◎'], ['rank', '来源排序', '≋'],
+  ['input', '原文接入', '⌁'], ['rephrase', '补全与拟题', '✧'], ['search', '并行检索', '◎'],
+  ['gather', '合并重复项', '⊙'], ['validate', '验证相关性', '≋'], ['filter', '选取证据', '▽'],
   ['judge', '证据判定', '◇'], ['return', '结果回传', '↗'],
 ];
 const names = Object.fromEntries(stages.map(([id, name]) => [id, name]));
 const levels = { light: '轻度', mild: '中度', heavy: '深度' };
-const verdicts = { supported: '证据支持', contradicted: '与证据不符', mixed: '证据不一致', insufficient_evidence: '证据不足' };
-const grades = { high: '高', moderate: '中', low: '低' };
+const verdicts = { supported: '证据支持', contradicted: '与证据不符', mixed: '部分支持或证据有分歧', insufficient_evidence: '证据不足' };
+const selection = { eligible: '已入选', irrelevant: '未找到相关摘录', limit: '超过本档判读条数', unavailable: '验证未完成' };
 const statuses = { running: '核查中', completed: '已回传', failed: '失败', cancelled: '已取消' };
 const runs = new Map();
 let pinnedRun = '', pinnedStage = '', pinnedKind = '';
@@ -35,22 +36,34 @@ function sourceLink(source, label) {
 }
 function describe(e) {
   const d = e.data;
+  if (e.kind === 'log') return [names[e.stage] + ' · ' + ({ error:'错误', warn:'提醒' }[d.severity] || '运行日志'),
+    d.message + (d.elapsedMs ? '（' + (d.elapsedMs / 1000).toFixed(1) + ' 秒）' : '')];
   if (e.stage === 'input') return ['接收核查原文', levels[d.level] + ' · ' + d.claim.length + ' 个字符'];
   if (e.stage === 'return') return [statuses[e.kind], d.message || verdicts[d.verdict]];
-  if (e.kind === 'input') {
-    return ['调用' + names[e.stage] + '模型', e.stage === 'search' ? '提交原文，启用联网检索' :
-      (d.candidates || d.evidence).length + ' 个来源进入模型'];
+  if (e.kind === 'input') return [names[e.stage], '开始处理'];
+  switch (e.stage) {
+    case 'rephrase': return ['拟题完成', d.questions.length + ' 个检索问题'];
+    case 'search': return ['检索完成', d.hitCount + ' 条命中'];
+    case 'gather': return ['去重完成', d.hitCount + ' 条命中合并为 ' + d.sources.length + ' 个来源'];
+    case 'validate': return ['验证完成', d.sources.filter(s => s.passages.length).length + '／' + d.sources.length + ' 个来源含有相关摘录'];
+    case 'filter': return ['筛选完成', d.eligibleIds.length + ' / ' + d.sources.length + ' 个来源进入判定'];
+    default: return ['形成结论', verdicts[d.verdict]];
   }
-  if (e.stage === 'search') return ['检索完成', d.sources.length + ' 个带引用的来源'];
-  if (e.stage === 'rank') return ['来源评估完成', d.eligibleIds.length + ' / ' + d.sources.length + ' 个来源可用于判定'];
-  return ['模型给出结论', verdicts[d.verdict]];
 }
 function sourceList(container, sources) {
   container.append(el('p', '证据来源（' + sources.length + '）', 'data-label'));
   for (const s of sources) {
     const box = el('details', undefined, 'source');
     box.append(el('summary', s.id + ' · ' + s.title));
-    if (s.grade) box.append(el('p', '可靠性：' + grades[s.grade] + '。' + s.rationale, 'grade'));
+    if (s.queries) box.append(el('p', '检索问题 · ' + s.queries.join(' ／ ')));
+    if (s.selection) box.append(el('p', selection[s.selection], 'grade'));
+    for (const passage of s.passages || []) {
+      box.append(el('p', passage.question));
+      if (passage.summary) box.append(el('p', passage.summary));
+      box.append(el('blockquote', passage.quote));
+      if (passage.url !== s.url) box.append(sourceLink(passage, '打开引文出处'));
+    }
+    for (const mirror of (s.urls || []).slice(1)) box.append(sourceLink({ url: mirror }, '同条记录的其他网址'), ' ');
     for (const note of s.notes || []) box.append(el('p', note));
     box.append(sourceLink(s, '查看原始来源'));
     container.append(box);
@@ -58,7 +71,7 @@ function sourceList(container, sources) {
 }
 function payload(run, stage) {
   const entries = run?.events.filter(e => e.stage === stage) || [];
-  const input = entries.find(e => e.kind === 'input'), output = entries.find(e => e.kind !== 'input');
+  const input = entries.find(e => e.kind === 'input'), output = entries.find(e => e.kind !== 'input' && e.kind !== 'log');
   const kind = pinnedKind || (output ? 'output' : 'input');
   for (const [key, event] of [['input', input], ['output', output]]) {
     const btn = $(key + '-tab');
@@ -74,17 +87,37 @@ function payload(run, stage) {
   }
   const d = e.data;
   if (d.claim) node.append(el('p', '核查原文', 'data-label'), el('p', d.claim, 'claim'));
+  if (d.context) {
+    for (const [field, label] of [['title', '网页标题'], ['before', '选区前文'], ['after', '选区后文']]) {
+      if (d.context[field]) node.append(el('p', label, 'data-label'), el('p', d.context[field]));
+    }
+  }
   if (d.level) node.append(el('p', '核查强度：' + levels[d.level], 'meta'));
   if (d.date) node.append(el('p', '检索日期：' + d.date, 'meta'));
-  if (d.queries?.length) node.append(el('p', '检索词', 'data-label'), el('p', d.queries.join(' · ')));
+  if (d.statement) node.append(el('p', '补全后的说法', 'data-label'), el('p', d.statement, 'claim'));
+  if (d.questions) {
+    node.append(el('p', '检索问题', 'data-label'));
+    for (const q of d.questions) node.append(el('p', q));
+  }
+  for (const q of d.validationFailures || []) node.append(el('p', '验证未完成 · ' + q));
+  for (const q of d.searches || []) node.append(el('p', q.query + ' · ' + (q.failed ? '检索失败' : q.hits + ' 条命中')));
+  for (const match of d.matches || []) {
+    const list = el('details', undefined, 'source');
+    list.append(el('summary', match.query + ' · 原始命中 ' + match.records.length + ' 条'));
+    for (const hit of match.records) {
+      const p = el('p'); p.append(sourceLink(hit, hit.title)); list.append(p);
+    }
+    node.append(list);
+  }
+  if (d.hitCount != null) node.append(el('p', '原始命中 ' + d.hitCount + ' 条', 'meta'));
+  if (d.limit) node.append(el('p', '本档最多判读 ' + d.limit + ' 个来源'));
   if (d.message) node.append(el('p', d.message));
   if (d.verdict) {
     node.append(el('p', verdicts[d.verdict], 'verdict'));
-    const ranked = run.events.find(e => e.stage === 'rank' && e.kind === 'output')?.data.sources || [];
     for (const reason of d.reasons || []) {
       const p = el('p', reason.explanation, 'reason');
       for (const id of reason.sourceIds) {
-        const source = ranked.find(s => s.id === id);
+        const source = d.sources?.find(s => s.id === id);
         if (source) p.append(sourceLink(source, '〔' + id + '〕'));
       }
       node.append(p);
@@ -122,16 +155,16 @@ function draw(pulse = false) {
   $('run-status').textContent = playback ? '回放中' : statuses[run?.status] || '待命';
   $('model').textContent = run?.model || '—'; $('level').textContent = levels[run?.level] || '—';
   $('duration').textContent = playback ? duration({ ...run, ended: last.at }) : duration(run);
-  const rank = events.find(e => e.stage === 'rank' && e.kind === 'output');
-  $('count').textContent = rank ? rank.data.eligibleIds.length + ' / ' + rank.data.sources.length :
-    events.some(e => e.stage === 'search' && e.kind === 'output' && !e.data.sources.length) ? '0 / 0' : '—';
+  const filter = events.find(e => e.stage === 'filter' && e.kind === 'output');
+  $('count').textContent = filter ? filter.data.eligibleIds.length + ' / ' + filter.data.sources.length :
+    events.some(e => e.stage === 'search' && e.kind === 'output' && e.data.hitCount === 0) ? '0 / 0' : '—';
   for (const [id, button] of buttons) {
     const latest = events.filter(e => e.stage === id).at(-1);
-    const active = latest?.kind === 'input' && !run?.ended;
+    const active = ['input', 'log'].includes(latest?.kind) && !run?.ended;
     const done = latest && ['output','completed'].includes(latest.kind);
     button.classList.toggle('active', active); button.classList.toggle('passed', !!done);
     button.classList.toggle('selected', id === stage); button.setAttribute('aria-pressed', String(id === stage));
-    button.lastChild.textContent = done ? '已完成' : active ? '运行中' : latest ? (statuses[latest.kind] || '已中断') :
+    button.lastChild.textContent = done ? '已完成' : active ? '运行中' : latest ? (statuses[latest.kind] || (run?.status === 'cancelled' ? '连接已断开' : '已中断')) :
       run?.ended ? '未执行' : '等待';
     if (pulse && last?.stage === id && id !== 'input') {
       button.classList.remove('pulse'); void button.offsetWidth; button.classList.add('pulse');
@@ -141,6 +174,7 @@ function draw(pulse = false) {
   $('event-count').textContent = events.length + ' 条';
   const rows = [...events].reverse().map(e => {
     const li = el('li', undefined, 'event'), text = el('div');
+    li.dataset.severity = e.data.severity || e.kind;
     const [title, detail] = describe(e);
     text.append(el('strong', title), el('small', detail)); li.append(el('time', clock(e.at)), text); return li;
   });

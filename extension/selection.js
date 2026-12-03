@@ -47,7 +47,7 @@
         const config = await chrome.runtime.sendMessage({ type: 'prepare-auto' });
         if (!config?.html || pending !== current || !same(current, selection())) return;
         disarm();
-        globalThis.openClaimPanel({ ...config, claim: current.text, autoStart: true });
+        globalThis.openClaimPanel({ ...config, claim: current.text, context: globalThis.readClaimContext?.(current.text), autoStart: true });
       } catch { disarm(); }
     }, 2000);
   }

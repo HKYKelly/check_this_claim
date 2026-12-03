@@ -1,4 +1,5 @@
-import { RequestError } from './nvidia.mjs';
+import { createHash } from 'node:crypto';
+import { diagnosticError, RequestError } from './nvidia.mjs';
 
 function rpcResult(body, contentType) {
   if (!contentType.includes('text/event-stream')) return JSON.parse(body);
@@ -17,11 +18,11 @@ async function lookup(query, settings, signal, fetcher) {
     method: 'POST', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
-      name: 'web_search_exa', arguments: { query, numResults: settings.sources,
+      name: 'web_search_exa', arguments: { query, numResults: settings.perQuestion,
         objective: 'Find primary and independent sources. Return passages with dates, scope, and evidence for or against the claim.' },
     } }),
   });
-  if (!res.ok) throw new RequestError(res.status === 429 ? 429 : 502, '联网检索服务暂时不可用，请稍后重试。');
+  if (!res.ok) throw new RequestError(res.status === 429 ? 429 : 502, '联网检索服务暂时不可用，请稍后重试。', res.status);
   const reply = rpcResult(await res.text(), res.headers.get('content-type') || '');
   if (reply.error || reply.result?.isError || !Array.isArray(reply.result?.content)) {
     throw new RequestError(502, '检索服务未能完成查询。');
@@ -37,27 +38,73 @@ async function lookup(query, settings, signal, fetcher) {
       if (url.username || url.password) continue;
       url.hash = '';
       const excerpt = /^(?:Highlights|Text|Content|Summary):[ \t]*([\s\S]+)/m.exec(block.slice(header[0].length))?.[1]?.trim();
-      if (excerpt) hits.push({ url: url.href, title: header[1].trim(), notes: [excerpt.slice(0, settings.chars)] });
+      if (excerpt && hits.length < settings.perQuestion) {
+        const title = header[1].trim();
+        const fingerprint = createHash('sha256').update(JSON.stringify([title, excerpt])).digest('hex');
+        hits.push({ url: url.href, title, fingerprint, notes: [excerpt.slice(0, settings.chars)] });
+      }
     }
   }
   return hits;
 }
 
-export async function searchWeb(queries, settings, signal, fetcher = fetch) {
-  const results = await Promise.allSettled(queries.map(query => lookup(query, settings, signal, fetcher)));
-  signal?.throwIfAborted();
-  const batches = results.filter(r => r.status === 'fulfilled').map(r => r.value);
-  if (!batches.length) throw results[0].reason;
-  const sources = new Map();
-  // Interleave searches so evidence from another perspective can reach the ranker.
-  for (let i = 0; i < Math.max(...batches.map(b => b.length)); i++) {
-    for (const batch of batches) {
-      const hit = batch[i];
-      if (!hit || sources.has(hit.url)) continue;
-      sources.set(hit.url, { id: 'S' + (sources.size + 1), ...hit });
-      if (sources.size === settings.sources) return [...sources.values()];
+export function createSearchSession(signal, fetcher = fetch, log = () => {}) {
+  async function search(queries, settings) {
+    const batches = await Promise.all(queries.map(async (query, index) => {
+      const started = Date.now();
+      const label = '问题 ' + (index + 1);
+      log('search', { message: label + ' 已发出' });
+      try {
+        const hits = await lookup(query, settings, signal, fetcher);
+        log('search', { message: label + ' 返回 ' + hits.length + ' 条资料', elapsedMs: Date.now() - started });
+        return { query, failed: false, hits };
+      } catch (error) {
+        signal?.throwIfAborted();
+        log('search', { message: label + ' 失败：' + diagnosticError(error), severity: 'error', elapsedMs: Date.now() - started });
+        return { query, failed: true, hits: [], error };
+      }
+    }));
+    signal?.throwIfAborted();
+    const failed = batches.find(b => b.failed);
+    if (failed && batches.every(b => !b.hits.length)) throw failed.error;
+    return batches.map(({ error, ...batch }) => batch);
+  }
+  return { search };
+}
+
+export function searchWeb(queries, settings, signal, fetcher = fetch) {
+  return createSearchSession(signal, fetcher).search(queries, settings);
+}
+
+// Group exact URL or exact title + full retrieved passage, including transitive matches.
+export function gather(batches, chars) {
+  const groups = new Set();
+  const keys = new Map();
+  for (const { query, hits } of batches) {
+    for (const hit of hits) {
+      const identifiers = ['url:' + hit.url];
+      if (hit.fingerprint) identifiers.push('text:' + hit.fingerprint);
+      const matches = [...new Set(identifiers.map(key => keys.get(key)).filter(Boolean))];
+      const group = matches[0] || { title: hit.title, urls: new Set(), queries: new Set(), notes: new Set(), keys: new Set() };
+      groups.add(group);
+      for (const other of matches.slice(1)) {
+        for (const name of ['urls', 'queries', 'notes', 'keys']) for (const item of other[name]) group[name].add(item);
+        for (const key of other.keys) keys.set(key, group);
+        groups.delete(other);
+      }
+      group.urls.add(hit.url);
+      group.queries.add(query);
+      for (const note of hit.notes) group.notes.add(note);
+      for (const key of identifiers) { keys.set(key, group); group.keys.add(key); }
     }
   }
-  if (!sources.size && batches.length < results.length) throw results.find(r => r.status === 'rejected').reason;
-  return [...sources.values()];
+  return [...groups].map((g, i) => {
+    const notes = [...g.notes];
+    // Keep passages from each question within the per-source context budget.
+    const share = Math.floor(chars / notes.length);
+    return {
+      id: 'S' + (i + 1), url: [...g.urls][0], urls: [...g.urls], title: g.title,
+      notes: notes.map(note => note.slice(0, share)), queries: [...g.queries], appearances: g.queries.size,
+    };
+  });
 }

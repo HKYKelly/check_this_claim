@@ -26,18 +26,29 @@ export function createMonitor(historyLimit = 20) {
     }
   }
 
-  function begin(claim, level, model) {
+  function begin(claim, level, model, context) {
     const now = Date.now();
     const run = { id: randomUUID(), claim, level, model, started: now, ended: null, status: 'running', events: [] };
     runs.set(run.id, run);
+    const stageNames = { input:'接收原文', rephrase:'补全说法', search:'并行检索', gather:'去重', validate:'验证相关性', filter:'选取证据', judge:'判定', return:'回传' };
+    function terminal(stage, kind, data) {
+      const status = { input:'开始', output:'完成', completed:'完成', failed:'失败', cancelled:'取消' }[kind];
+      const line = new Date().toISOString() + ' [' + run.id.slice(0, 8) + '] +' + ((Date.now() - now) / 1000).toFixed(1) +
+        '秒 ' + stageNames[stage] + ' ' + (status || '') + ' ' + (data.message || '') +
+        (data.elapsedMs == null ? '' : '（' + (data.elapsedMs / 1000).toFixed(1) + ' 秒）');
+      if (data.severity === 'error' || kind === 'failed') console.error(line);
+      else console.log(line);
+    }
     function record(stage, kind, data) {
       if (run.ended !== null) return;
+      terminal(stage, kind, data);
       run.events.push({ stage, kind, at: Date.now(), data });
       publish(run);
     }
-    record('input', 'output', { claim, level });
+    record('input', 'output', { claim, level, ...(context && { context }) });
     function finish(status, data) {
       if (run.ended !== null) return;
+      terminal('return', status, data);
       run.status = status;
       run.ended = Date.now();
       run.events.push({ stage: 'return', kind: status, at: run.ended, data });

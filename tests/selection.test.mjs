@@ -19,6 +19,7 @@ function page() {
     document, window: { addEventListener() {} }, AbortController,
     chrome: { runtime: { onMessage: { addListener() {} },
       sendMessage: () => new Promise(resolve => { complete = resolve; }) } },
+    readClaimContext: claim => ({ before: '前文' + claim }),
     openClaimPanel: args => opened.push(args),
     clearTimeout: () => { alarm = undefined; },
     setTimeout: (cb, ms) => { assert.equal(ms, 2000); alarm = cb; return 1; },
@@ -41,6 +42,7 @@ test('starts once after release and a stable range, even with repeated selection
   await pending;
   assert.equal(p.opened.length, 1);
   assert.equal(p.opened[0].autoStart, true);
+  assert.equal(p.opened[0].context.before, '前文测试原文');
   p.fire('selectionchange');
   assert.equal(p.timer(), undefined);
 });

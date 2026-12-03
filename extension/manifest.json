@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "核查这条说法",
-  "version": "0.5.0",
+  "version": "0.7.0",
   "description": "核查网页上选中的说法，查看中文结论、理由和证据来源。",
   "minimum_chrome_version": "116",
   "permissions": [

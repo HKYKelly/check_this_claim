@@ -1,13 +1,13 @@
 <main><header><h1>核查这条说法</h1><button id="close" type="button" aria-label="关闭核查浮窗" title="关闭核查浮窗">关闭</button></header>
-<section id="selection" hidden><h2>所选原文</h2><blockquote id="claim"></blockquote></section>
+<section id="selection" hidden><h2>所选原文</h2><blockquote id="claim"></blockquote><details id="context" hidden><summary>随选区提交的上下文</summary><p id="context-text"></p></details></section>
 <form id="controls" hidden><fieldset id="settings"><legend>核查强度</legend><div class="levels">
-<label><input type="radio" name="level" value="light"><strong>轻度</strong><small>快速查证，最多三个来源</small></label>
-<label><input type="radio" name="level" value="mild" checked><strong>中度</strong><small>交叉核对，最多六个来源</small></label>
-<label><input type="radio" name="level" value="heavy"><strong>深度</strong><small>深入比对，最多十个来源</small></label>
+<label><input type="radio" name="level" value="light"><strong>轻度</strong><small>快速查证，最多判读三条</small></label>
+<label><input type="radio" name="level" value="mild" checked><strong>中度</strong><small>交叉核对，最多判读六条</small></label>
+<label><input type="radio" name="level" value="heavy"><strong>深度</strong><small>深入比对，最多判读十条</small></label>
 </div></fieldset><button id="start" type="submit">开始核查</button></form>
-<section id="progress" hidden aria-labelledby="progress-title"><h2 id="progress-title">核查进度</h2><progress id="bar" max="3" value="0" aria-label="核查进度"></progress>
-<ol id="stages"><li>检索资料</li><li>评估来源</li><li>形成结论</li></ol></section>
+<section id="progress" hidden aria-labelledby="progress-title"><h2 id="progress-title">核查进度</h2><progress id="bar" max="6" value="0" aria-label="核查进度"></progress>
+<ol id="stages"><li>补全</li><li>检索</li><li>去重</li><li>验证</li><li>选证</li><li>判定</li></ol></section>
 <div id="activity"><span class="spinner" aria-hidden="true"></span><p id="status" role="status"></p><span id="elapsed" role="timer" aria-live="off"></span></div>
-<section id="assessment" hidden><h2 id="verdict"></h2><div id="reasons"></div>
+<section id="assessment" hidden><h2 id="verdict"></h2><p id="score"></p><div id="reasons"></div>
 <details id="details"><summary id="source-count">证据来源</summary><ol id="sources"></ol></details></section>
 </main>

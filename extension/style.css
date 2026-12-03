@@ -87,3 +87,5 @@ progress::-webkit-progress-value { background: var(--claim-accent); }
 :host .levels small { grid-column: 1 / -1; font-size: 12px; }
 :host section { margin-bottom: 16px; }
 :host #assessment { padding: 14px; }
+
+#context-text { white-space: pre-line; overflow-wrap: anywhere; }

@@ -31,11 +31,16 @@ async function collect(res) {
 }
 
 test('monitor follows concurrent real HTTP checks, recovers history, and isolates origin access', { timeout: 8000 }, async t => {
+  const context = { title: '主题', before: '前文', after: '后文' };
   let release;
   const gate = new Promise(resolve => { release = resolve; });
-  const server = createServer(async (claim, signal, { onTrace }) => {
+  const server = createServer(async (claim, signal, { onTrace, onDiagnostic, context: received }) => {
+    if (claim === '等待') assert.deepEqual(received, context);
     onTrace('search', 'input', { claim });
-    if (claim === '失败') throw Error();
+    if (claim === '失败') {
+      onDiagnostic('search', { message: '检索词 2 失败（上游状态码 429）', severity: 'error', elapsedMs: 12 });
+      throw Error();
+    }
     if (claim === '取消') await once(signal, 'abort');
     if (claim === '等待') await gate;
     onTrace('search', 'output', { sources: [], queries: [] });
@@ -47,7 +52,7 @@ test('monitor follows concurrent real HTTP checks, recovers history, and isolate
   t.after(() => { release(); server.closeAllConnections(); server.close(); });
   const post = (claim, streaming = false) => request(port, '/api/check', { method: 'POST',
     headers: { 'content-type': 'application/json', accept: streaming ? 'application/x-ndjson' : 'application/json' },
-    body: JSON.stringify({ claim }) });
+    body: JSON.stringify({ claim, context: claim === '等待' ? context : undefined }) });
   const feed = await request(port, '/monitor/events');
   const updates = messages(feed);
   assert.deepEqual((await updates.next()).value, []);
@@ -55,6 +60,7 @@ test('monitor follows concurrent real HTTP checks, recovers history, and isolate
   let live = (await updates.next()).value.run;
   assert.equal(live.status, 'running');
   assert.equal(live.claim, '等待');
+  assert.deepEqual(live.events[0].data.context, context);
   const failed = await post('失败');
   assert.equal(failed.statusCode, 502); await collect(failed);
   const cancelled = await post('取消', true);
@@ -70,6 +76,13 @@ test('monitor follows concurrent real HTTP checks, recovers history, and isolate
   assert.deepEqual(finished.get('等待').events.map(e => e.stage), ['input','search','search','return']);
   assert.equal(finished.get('失败').status, 'failed');
   assert.equal(finished.get('取消').status, 'cancelled');
+  assert.match(finished.get('取消').events.at(-1).data.message, /并行检索期间客户端断开连接/);
+  assert.equal(finished.get('失败').events.find(e => e.kind === 'log').data.severity, 'error');
+  assert.match(finished.get('失败').events.at(-1).data.message, /并行检索/);
+  const invalid = await request(port, '/api/check', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ claim: '测试', context: { after: '字'.repeat(601) } }) });
+  assert.equal(invalid.statusCode, 400);
+  await collect(invalid);
   feed.destroy();
   const reconnect = await request(port, '/monitor/events');
   const restored = (await messages(reconnect).next()).value;

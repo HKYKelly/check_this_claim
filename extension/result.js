@@ -13,7 +13,7 @@
     reply({ opened: true });
   });
 
-  function openPanel({ claim, level, html, css, theme, autoStart = false }) {
+  function openPanel({ claim, context, level, html, css, theme, autoStart = false }) {
     const previousFocus = document.activeElement;
     const host = document.createElement('div');
     globalThis.claimCheckPanel = host;
@@ -32,9 +32,9 @@
     document.documentElement.append(host);
     host.showPopover();
     const $ = id => root.getElementById(id);
-    const verdicts = { supported: '证据支持', contradicted: '与证据不符', mixed: '证据不一致', insufficient_evidence: '证据不足' };
-    const grades = { high: '高', moderate: '中', low: '低' };
-    const stages = ['search', 'rank', 'judge'];
+    const verdicts = { supported: '证据支持', contradicted: '与证据不符', mixed: '部分支持或证据有分歧', insufficient_evidence: '证据不足' };
+    const selection = { eligible: '进入判定', irrelevant: '未找到相关摘录', limit: '超过本档判读条数', unavailable: '验证未完成' };
+    const stages = ['rephrase', 'search', 'gather', 'validate', 'filter', 'judge'];
     const steps = [...$('stages').children];
     const sourceLabel = id => '来源' + id.slice(1);
 
@@ -60,11 +60,18 @@
       });
       const items = result.sources.map(source => {
         const li = document.createElement('li');
-        const note = document.createElement('p');
-        note.textContent = source.notes.join(' ');
-        const rating = document.createElement('p');
-        rating.textContent = '来源可靠性：' + grades[source.grade] + '。' + source.rationale;
-        li.append(link(source, sourceLabel(source.id) + ' · ' + source.title), note, rating);
+        li.append(link(source, sourceLabel(source.id) + ' · ' + source.title));
+        const detail = document.createElement('p');
+        detail.textContent = selection[source.selection];
+        li.append(detail);
+        for (const passage of source.passages || []) {
+          const note = document.createElement('p');
+          note.textContent = passage.question + ' · ' + passage.summary;
+          const quote = document.createElement('p');
+          quote.textContent = '“' + passage.quote + '”';
+          li.append(note, quote);
+          if (passage.url !== source.url) li.append(link(passage, '打开引文出处'));
+        }
         return li;
       });
       $('reasons').replaceChildren(...reasons);
@@ -72,6 +79,11 @@
       $('source-count').textContent = '证据来源（' + items.length + '）';
       $('details').hidden = !items.length;
       $('verdict').textContent = verdicts[result.verdict];
+      const selected = result.sources.filter(s => s.selection === 'eligible').length;
+      const failed = result.searches.filter(s => s.failed).length;
+      $('score').textContent = '核查说法：' + result.statement + ' · ' + selected + ' 个来源进入判定' +
+        (failed ? '；' + failed + ' 个问题检索失败' : '') +
+        (result.validationFailures.length ? '；' + result.validationFailures.length + ' 个问题验证未完成' : '');
       $('verdict').dataset.value = result.verdict;
       $('assessment').hidden = false;
     }
@@ -83,9 +95,12 @@
       $('bar').value = index;
       steps.forEach((li, i) => li.dataset.state = i < index ? 'done' : i === index ? 'active' : 'pending');
       $('status').textContent = [
-        '正在联网检索支持或反驳这项说法的材料…',
-        '已找到 ' + event.count + ' 个来源，正在评估其可靠性…',
-        '正在比对 ' + event.count + ' 个可用来源，形成核查结论…',
+        '正在结合选区上下文补全说法并拟定问题…',
+        '正在并行检索 ' + event.count + ' 个问题…',
+        '正在合并 ' + event.count + ' 条命中中的重复记录…',
+        '正在逐个问题核对 ' + event.count + ' 个来源的摘录…',
+        '正在从 ' + event.count + ' 个来源中选取相关证据…',
+        '正在依据 ' + event.count + ' 个来源的原文判断说法…',
       ][index];
     }
 
@@ -142,10 +157,11 @@
           if (port !== connection) return;
           try {
             if (event.type === 'progress') progress(event);
+            else if (event.type === 'detail') $('status').textContent = '核查中 · ' + event.message;
             else if (event.type === 'error') failed(event.error);
             else if (event.type === 'result') {
               render(event.result);
-              $('bar').value = 3;
+              $('bar').value = stages.length;
               for (const step of steps) step.dataset.state = step.dataset.state === 'pending' ? 'skipped' : 'done';
               $('status').textContent = '核查已完成。';
               $('start').textContent = '重新核查';
@@ -153,7 +169,7 @@
             }
           } catch { failed('暂时无法读取核查结果，请重试。'); }
         });
-        connection.postMessage({ type: 'check', automatic: !e, claim, level: $('controls').elements.level.value });
+        connection.postMessage({ type: 'check', automatic: !e, claim, context, level: $('controls').elements.level.value });
       } catch { failed('连接已中断，请重新打开浮窗。'); }
     }
 
@@ -182,6 +198,11 @@
     $('controls').addEventListener('submit', check);
     if (claim && claim.length <= 4000) {
       $('claim').textContent = claim;
+      if (context) {
+        $('context-text').textContent = [['网页标题', context.title], ['前文', context.before], ['后文', context.after]]
+          .filter(([, value]) => value).map(([label, value]) => label + '：' + value).join('\n');
+        $('context').hidden = false;
+      }
       $('controls').elements.level.value = ['light', 'mild', 'heavy'].includes(level) ? level : 'mild';
       $('selection').hidden = $('controls').hidden = false;
     } else {
